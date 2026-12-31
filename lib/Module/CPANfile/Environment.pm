@@ -124,17 +124,24 @@ sub osname {
 }
 
 sub mirror {
-    my($self, $url, $code) = @_;
+    my($self, $url, @rest) = @_;
+    my $code = @rest == 1 && ref $rest[0] eq 'CODE' ? $rest[0] : undef;
 
     if ($self->{nested}) {
         Carp::croak("mirror can be used only at the top level of a cpanfile");
     }
 
     # mirror $url => sub { ... }: the requirements in the block have that mirror option
-    if (ref $code eq 'CODE') {
+    if ($code) {
         local $self->{mirror} = $url;
         local $self->{nested} = 1;
         return $code->();
+    }
+
+    # a list of URLs was never supported: only the first one was recorded
+    if (@rest) {
+        Carp::carp("mirror takes one URL: " . join(", ", map "'$_'", @rest)
+          . " ignored; write one mirror line for each");
     }
 
     push @{$self->{mirrors}}, $url;

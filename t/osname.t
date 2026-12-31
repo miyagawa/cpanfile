@@ -188,4 +188,15 @@ for my $code (
     like $@, qr/mirror can be used only at the top level of a cpanfile at \S*cpanfile line 2\./, do { (my $n = $code) =~ s{\n\s*}{ }g; $n };
 }
 
+# mirror with a list of URLs: the first is recorded, as before, with a warning
+{
+    my $r = write_cpanfile("mirror 'https://a.example.com/', 'https://b.example.com/';\nmirror 'https://c.example.com/';\n");
+    my @warn;
+    local $SIG{__WARN__} = sub { push @warn, @_ };
+    my $file = Module::CPANfile->load;
+    is_deeply $file->mirrors, [ 'https://a.example.com/', 'https://c.example.com/' ];
+    is @warn, 1;
+    like $warn[0], qr/^mirror takes one URL: 'https:\/\/b\.example\.com\/' ignored; write one mirror line for each at \S*cpanfile line 1\./;
+}
+
 done_testing;
