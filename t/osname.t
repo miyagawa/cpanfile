@@ -177,15 +177,29 @@ FILE
 }
 
 for my $code (
-    "on test => sub {\n  mirror 'https://darkpan.example.com/';\n};",
     "osname 'MSWin32' => sub {\n  mirror 'https://darkpan.example.com/';\n};",
-    "feature 'f' => sub {\n  mirror 'https://darkpan.example.com/';\n};",
+    "mirror 'https://a.example.com/' => sub {\n  mirror 'https://b.example.com/';\n};",
     "on test => sub {\n  mirror 'https://darkpan.example.com/' => sub { requires 'A' };\n};",
     "mirror 'https://a.example.com/' => sub {\n  mirror 'https://b.example.com/' => sub { requires 'A' };\n};",
 ) {
     my $r = write_cpanfile("$code\n");
     eval { Module::CPANfile->load };
     like $@, qr/mirror can be used only at the top level of a cpanfile at \S*cpanfile line 2\./, do { (my $n = $code) =~ s{\n\s*}{ }g; $n };
+}
+
+# a mirror line inside on or feature: applies to every requirement, as before, with a warning
+for my $code (
+    "on test => sub {\n  mirror 'https://darkpan.example.com/';\n  requires 'A';\n};",
+    "feature 'f' => sub {\n  mirror 'https://darkpan.example.com/';\n  requires 'A';\n};",
+) {
+    my $r = write_cpanfile("requires 'B';\n$code\n");
+    my @warn;
+    local $SIG{__WARN__} = sub { push @warn, @_ };
+    my $file = Module::CPANfile->load;
+    is_deeply $file->mirrors, [ 'https://darkpan.example.com/' ];
+    ok !%{ $file->options_for_module('A') || {} };
+    is @warn, 1;
+    like $warn[0], qr/^mirror inside on or feature is deprecated: write it at the top level of the cpanfile at \S*cpanfile line 3\./;
 }
 
 # mirror with a list of URLs: the first is recorded, as before, with a warning

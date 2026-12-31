@@ -127,7 +127,8 @@ sub mirror {
     my($self, $url, @rest) = @_;
     my $code = @rest == 1 && ref $rest[0] eq 'CODE' ? $rest[0] : undef;
 
-    if ($self->{nested}) {
+    # mirror blocks and osname are new, so nothing that loaded before is refused here
+    if ($self->{osname} || defined $self->{mirror} || ($code && $self->{nested})) {
         Carp::croak("mirror can be used only at the top level of a cpanfile");
     }
 
@@ -142,6 +143,11 @@ sub mirror {
     if (@rest) {
         Carp::carp("mirror takes one URL: " . join(", ", map "'$_'", @rest)
           . " ignored; write one mirror line for each");
+    }
+
+    # a mirror line inside on or feature has always applied to the whole cpanfile
+    if ($self->{nested}) {
+        Carp::carp("mirror inside on or feature is deprecated: write it at the top level of the cpanfile");
     }
 
     push @{$self->{mirrors}}, $url;
