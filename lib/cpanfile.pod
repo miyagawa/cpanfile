@@ -23,11 +23,23 @@ cpanfile - A format for describing CPAN dependencies for Perl applications
     recommends 'DBD::SQLite';
   };
 
+  osname 'MSWin32' => sub {
+    requires 'Win32::Console';
+  };
+
+  mirror 'https://darkpan.example.com/';
+
+  requires 'Cookie::Baker', dist => 'KAZEBURO/Cookie-Baker-0.08.tar.gz';
+  requires 'My::Internal', mirror => 'https://darkpan.example.com/';
+  requires 'My::Fork', git => 'https://github.com/me/My-Fork.git', ref => 'fix-x';
+  requires 'My::Patched', path => 'vendor/My-Patched-1.02.tar.gz';
+  requires 'My::Sibling', path => '../my-sibling';
+
 =head1 VERSION
 
-This document describes cpanfile format version 1.0.
+This document describes cpanfile format version 1.2.
 
-=head1 DESCRIPTION  
+=head1 DESCRIPTION
 
 C<cpanfile> describes CPAN dependencies required to execute associated
 Perl code.
@@ -38,7 +50,7 @@ Perl code.
 
 =item requires, recommends, suggests, conflicts
 
-  requires $module, $version_requirement;
+  requires $module, $version_requirement, %options;
 
 Describes the requirement for a module. See L<CPAN::Meta::Spec> for
 the meanings of each requirement type.
@@ -56,6 +68,9 @@ given, it means the version I<or newer> is required. If you want a
 specific version for a module, use the specific range syntax, i.e.
 C< == 2.1 >.
 
+A requirement may take options after its version requirement. See
+L</REQUIREMENT OPTIONS>.
+
 =item on
 
   on $phase => sub { ... };
@@ -70,6 +85,83 @@ C<configure>, C<build>, C<test>, C<runtime> and C<develop>.
 Group requirements with features. Description can be omitted, when it
 is assumed to be the same as identifier. See
 L<CPAN::Meta::Spec/optional_features> for more details.
+
+=item osname
+
+  osname $name => sub { ... };
+  osname [ $name, ... ] => sub { ... };
+
+Describe requirements for specific platforms. A name is a value of
+Perl's C<$^O>, such as C<MSWin32>, C<darwin>, C<linux>, C<freebsd> or
+C<cygwin>.
+
+  osname 'MSWin32' => sub {
+    requires 'Win32::Console';
+  };
+
+  osname [ 'darwin', 'freebsd' ] => sub {
+    requires 'IO::KQueue';
+  };
+
+  osname [ '!MSWin32', '!cygwin' ] => sub {
+    requires 'IO::Pty';
+  };
+
+The requirements in the block apply on the platform the name gives.
+If the name starts with C<!>, they apply on every platform except
+that one.
+
+When the name is an array reference, the requirements apply on any of
+the platforms it gives. If every name in it starts with C<!>, they
+apply on every platform except those. An array that mixes names with
+and without C<!>, or an empty array, is invalid.
+
+C<osname> takes exactly two arguments, a name or an array reference,
+and a code reference. Names given as separate arguments are invalid:
+
+  osname 'darwin', 'freebsd' => sub { ... };     # invalid
+  osname [ 'darwin', 'freebsd' ] => sub { ... }; # valid
+
+C<on> and the shortcuts below may be used inside the block, and the
+block's platforms apply to all of them. C<feature>, C<mirror> and
+C<osname> may not be used inside an C<osname> block. C<osname> may be
+used inside C<on>, C<feature> and C<mirror> blocks:
+
+  feature 'color', 'Colored output' => sub {
+    requires 'Term::ANSIColor';
+    osname 'MSWin32' => sub {
+      requires 'Win32::Console::ANSI';
+    };
+  };
+
+If a cpanfile uses C<osname>, a tool might not support other dynamic
+configurations in it, such as reading C<$^O> or C<$Config{osname}>.
+
+=item mirror
+
+  mirror $url;
+  mirror $url => sub { ... };
+
+Describe a CPAN mirror, or another index in the same layout (a
+DarkPAN), to look modules up in. C<mirror> takes one URL. A list of
+URLs is invalid: write one C<mirror> line for each.
+
+C<mirror> may be used only at the top level of the cpanfile, outside
+C<on>, C<feature>, C<osname> and C<mirror> blocks.
+
+Without a block, the mirror applies to every requirement in the
+cpanfile. If there are several C<mirror> lines, how a tool uses them
+is unspecified.
+
+With a block, the modules required in the block come from that
+mirror, as if each requirement had the C<mirror> option (see
+L</REQUIREMENT OPTIONS>). C<on>, C<osname> and the shortcuts below may
+be used inside the block. C<feature> and C<mirror> may not.
+
+  mirror 'https://darkpan.example.com/' => sub {
+    requires 'My::Internal';
+    requires 'My::Internal::Client';
+  };
 
 =item configure_requires, build_requires, test_requires, author_requires
 
@@ -89,6 +181,90 @@ Shortcut for C<requires> in specific phase. This is mainly provided
 for compatibilities with L<Module::Install> DSL.
 
 =back
+
+=head1 REQUIREMENT OPTIONS
+
+A requirement may say where its module comes from, with these
+options. C<dist>, C<url>, C<git> and C<path> each name a source.
+
+=over 4
+
+=item dist
+
+  requires 'Cookie::Baker', dist => 'KAZEBURO/Cookie-Baker-0.08.tar.gz';
+
+A release on a CPAN mirror, as its author ID and file name, or its
+path under C<authors/id/> (C<K/KA/KAZEBURO/Cookie-Baker-0.08.tar.gz>).
+With the C<mirror> option, the release is on that mirror.
+
+=item url
+
+  requires 'Try::Tiny', url => 'https://example.com/Try-Tiny-0.28.tar.gz';
+
+An archive at a URL. For a local archive or directory, use C<path>.
+
+=item git, ref
+
+  requires 'My::Fork', git => 'https://github.com/me/My-Fork.git', ref => 'fix-x';
+
+A Git repository. C<ref> names a branch, tag or commit. Without
+C<ref>, it names the repository's default branch.
+
+=item path
+
+  requires 'My::Patched', path => 'vendor/My-Patched-1.02.tar.gz';
+  requires 'My::Sibling', path => '../my-sibling';
+
+A distribution archive, or a directory holding an unpacked
+distribution, on the local filesystem. C<path> takes a path, not a
+URL. A relative path is relative to the directory of the cpanfile.
+C</> separates directories on every platform.
+
+=item mirror
+
+  requires 'My::Internal', mirror => 'https://darkpan.example.com/';
+  requires 'Cookie::Baker', dist => 'KAZEBURO/Cookie-Baker-0.08.tar.gz',
+    mirror => 'https://backpan.example.com/';
+
+With C<dist>, the mirror the release is on. Without another source
+option, the module comes from that mirror. With C<url>, C<git> or
+C<path>, it is invalid.
+
+=back
+
+=head2 One source per module
+
+A requirement may give only one of C<dist>, C<url>, C<git> and
+C<path>. C<ref> may be given only with C<git>.
+
+  # invalid: two sources in one requirement
+  requires 'Foo', dist => 'ME/Foo-1.0.tar.gz', git => 'https://github.com/me/Foo.git';
+
+The source of a module is the same for every requirement on it in the
+cpanfile, whatever the phase, relationship, feature or platform. If one
+requirement on a module gives a source and the others don't, that
+source applies to them all. If two requirements on a module give
+different sources, the cpanfile is invalid. The same holds for the
+C<mirror> option.
+
+  # Foo comes from the fork for runtime and for tests
+  requires 'Foo', git => 'https://github.com/me/Foo.git';
+  on test => sub {
+    requires 'Foo', '1.2';
+  };
+
+  # invalid: two sources for Bar
+  requires 'Bar', dist => 'ME/Bar-1.0.tar.gz';
+  on test => sub {
+    requires 'Bar', path => 'vendor/Bar-1.1.tar.gz';
+  };
+
+A version requirement still applies to a module from a source
+option.
+
+=head2 Other options
+
+This document doesn't define other options.
 
 =head1 USAGE
 
@@ -127,4 +303,3 @@ L<Gemfile|http://bundler.io/v1.3/man/gemfile.5.html> specification.
 L<CPAN::Meta::Spec> L<Module::Install> L<Carton>
 
 =cut
-
