@@ -71,6 +71,26 @@ sub mirrors {
     $self->{_mirrors} || [];
 }
 
+sub osname {
+    my $self = shift;
+    defined $self->{_osname} ? $self->{_osname} : $^O;
+}
+
+sub for_osname {
+    my($self, $osname) = @_;
+    bless { %$self, _osname => $osname }, ref $self;
+}
+
+sub osnames {
+    my $self = shift;
+    $self->{_prereqs}->osnames;
+}
+
+sub prereq_list {
+    my $self = shift;
+    $self->{_prereqs}->list;
+}
+
 sub features {
     my $self = shift;
     map $self->feature($_), $self->{_prereqs}->identifiers;
@@ -78,14 +98,14 @@ sub features {
 
 sub feature {
     my($self, $identifier) = @_;
-    $self->{_prereqs}->feature($identifier);
+    $self->{_prereqs}->feature($identifier, $self->osname);
 }
 
 sub prereq { shift->prereqs }
 
 sub prereqs {
     my $self = shift;
-    $self->{_prereqs}->as_cpan_meta;
+    $self->{_prereqs}->as_cpan_meta($self->osname);
 }
 
 sub merged_requirements {
@@ -152,19 +172,46 @@ sub to_string {
     my($self, $include_empty) = @_;
 
     my $mirrors = $self->mirrors;
-    my $prereqs = $self->prereq_specs;
 
     my $code = '';
     $code .= $self->_dump_mirrors($mirrors);
-    $code .= $self->_dump_prereqs($prereqs, $include_empty);
+    $code .= $self->_dump_osname_prereqs('', $include_empty, 0);
 
     for my $feature ($self->features) {
+        my $prereqs = $self->_dump_osname_prereqs($feature->{identifier}, $include_empty, 4);
+        $prereqs =~ s/\n+$/\n/s;
         $code .= "feature @{[ _d $feature->{identifier} ]}, @{[ _d $feature->{description} ]} => sub {\n";
-        $code .= $self->_dump_prereqs($feature->{prereqs}->as_string_hash, $include_empty, 4);
+        $code .= $prereqs;
         $code .= "};\n\n";
     }
 
     $code =~ s/\n+$/\n/s;
+    $code;
+}
+
+# A feature's requirements ('' for those outside features): those outside osname blocks, then
+# a block for each set of platforms
+sub _dump_osname_prereqs {
+    my($self, $feature, $include_empty, $base_indent) = @_;
+
+    my @sets = $self->{_prereqs} ? $self->{_prereqs}->specs_by_osname($feature) : ();
+    @sets = ([ undef, {} ]) unless @sets;
+
+    my $code = '';
+    for my $set (@sets) {
+        my($osname, $specs) = @$set;
+        if ($osname) {
+            my $indent = ' ' x ($base_indent || 0);
+            $code .= "\n" if length $code;
+            $code .= "${indent}osname @{[ $osname->as_string ]} => sub {\n";
+            $code .= $self->_dump_prereqs($specs, 0, ($base_indent || 0) + 4);
+            $code .= "${indent}};\n\n";
+        } else {
+            $code .= $self->_dump_prereqs($specs, $include_empty, $base_indent);
+        }
+    }
+
+    $code =~ s/\n{3,}/\n\n/g;
     $code;
 }
 
@@ -189,8 +236,9 @@ sub _dump_prereqs {
         my $indent = $phase eq 'runtime' ? '' : '    ';
         $indent .= (' ' x ($base_indent || 0));
 
+        my $block_indent = ' ' x ($base_indent || 0);
         my($phase_code, $requirements);
-        $phase_code .= "on $phase => sub {\n" unless $phase eq 'runtime';
+        $phase_code .= "${block_indent}on $phase => sub {\n" unless $phase eq 'runtime';
 
         for my $type (qw(requires recommends suggests conflicts)) {
             for my $mod (sort keys %{$prereqs->{$phase}{$type}}) {
@@ -216,7 +264,7 @@ sub _dump_prereqs {
         }
 
         $phase_code .= "\n" unless $requirements;
-        $phase_code .= "};\n" unless $phase eq 'runtime';
+        $phase_code .= "${block_indent}};\n" unless $phase eq 'runtime';
 
         $code .= $phase_code . "\n" if $requirements or $include_empty;
     }
@@ -284,6 +332,69 @@ C<as_string_hash>.
 =item prereqs
 
 Returns L<CPAN::Meta::Prereqs> object out of the parsed cpanfile.
+
+Requirements in C<osname> blocks are included only if they apply on
+the platform: the one perl runs on (C<$^O>), unless C<for_osname>
+names another. The same goes for C<prereq_specs>, C<features>,
+C<feature>, C<prereqs_with> and C<effective_prereqs>.
+
+=item for_osname
+
+  my $win32 = $file->for_osname('MSWin32');
+  my $specs = $win32->prereq_specs;
+
+Returns a copy of the object that reads the requirements as they are
+on the platform C<$^O> names, for example to record the requirements
+of every platform a project supports.
+
+=item osnames
+
+  my @names = $file->osnames;   # ('MSWin32', 'darwin', ...)
+
+Returns the platform names that the cpanfile's C<osname> blocks name,
+without C<!>, sorted.
+
+Every platform the cpanfile doesn't name reads the same. So a tool
+that records the requirements of every platform, for example in a
+lock file, can read them for these names and the platforms it always
+supports:
+
+  my %seen;
+  for my $os (grep !$seen{$_}++, $file->osnames, qw(darwin linux MSWin32)) {
+      my $specs = $file->for_osname($os)->prereq_specs;
+      ...
+  }
+
+If the cpanfile names all of a tool's platforms, the platforms it
+doesn't name still read alike, and one more name, such as
+C<freebsd>, stands for them.
+
+=item prereq_list
+
+  for my $prereq ($file->prereq_list) {
+      $prereq->module;        # 'Win32::Console'
+      $prereq->phase;         # 'runtime'
+      $prereq->type;          # 'requires'
+      $prereq->feature;       # the feature's identifier, or undef
+      $prereq->requirement;   # a Module::CPANfile::Requirement
+      $prereq->osname;        # a Module::CPANfile::OSName, or undef
+  }
+
+Returns every requirement in the cpanfile, of every platform and
+feature, in the order the cpanfile declares them, as
+L<Module::CPANfile::Prereq> objects.
+
+C<osname> is undef for a requirement outside C<osname> blocks.
+Otherwise it's the platforms the requirement applies on: C<names>
+returns the names, C<is_negated> is true when the requirement applies
+on every platform except those, and C<includes($osname)> says whether
+it applies on that platform. C<< $prereq->applies_on($osname) >>
+is true for a requirement outside C<osname> blocks too.
+
+=item osname
+
+Returns the platform that the object reads the requirements for.
+
 
 =item prereq_specs
 

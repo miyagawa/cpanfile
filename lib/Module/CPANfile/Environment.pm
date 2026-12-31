@@ -2,6 +2,7 @@ package Module::CPANfile::Environment;
 use strict;
 use warnings;
 use Module::CPANfile::Prereqs;
+use Module::CPANfile::OSName;
 use Carp ();
 
 my @bindings = qw(
@@ -20,6 +21,8 @@ sub new {
         file     => $file,
         phase    => 'runtime', # default phase
         feature  => undef,
+        osname   => undef,
+        nested   => 0,
         features => {},
         prereqs  => Module::CPANfile::Prereqs->new,
         mirrors  => [],
@@ -73,6 +76,7 @@ sub mirrors { $_[0]->{mirrors} }
 sub on {
     my($self, $phase, $code) = @_;
     local $self->{phase} = $phase;
+    local $self->{nested} = 1;
     $code->();
 }
 
@@ -90,15 +94,49 @@ sub feature {
     }
 
     local $self->{feature} = $identifier;
+    local $self->{nested} = 1;
+    if ($self->{osname}) {
+        Carp::croak("feature can't be declared inside an osname block: write osname inside the feature");
+    }
+    if (defined $self->{mirror}) {
+        Carp::croak("feature can't be declared inside a mirror block: give the requirements the mirror option");
+    }
+
     $self->prereqs->add_feature($identifier, $description);
 
     $code->();
 }
 
-sub osname { die "TODO" }
+sub osname {
+    my($self, $names, $code) = @_;
+
+    unless (@_ == 3 && ref $code eq 'CODE') {
+        Carp::croak("Usage: osname 'name' => sub { ... } or osname [ 'name', ... ] => sub { ... }");
+    }
+
+    if ($self->{osname}) {
+        Carp::croak("osname can't be used inside another osname block: give the platforms in one");
+    }
+
+    local $self->{osname} = Module::CPANfile::OSName->new($names);
+    local $self->{nested} = 1;
+    $code->();
+}
 
 sub mirror {
-    my($self, $url) = @_;
+    my($self, $url, $code) = @_;
+
+    if ($self->{nested}) {
+        Carp::croak("mirror can be used only at the top level of a cpanfile");
+    }
+
+    # mirror $url => sub { ... }: the requirements in the block have that mirror option
+    if (ref $code eq 'CODE') {
+        local $self->{mirror} = $url;
+        local $self->{nested} = 1;
+        return $code->();
+    }
+
     push @{$self->{mirrors}}, $url;
 }
 
@@ -107,6 +145,11 @@ sub requirement_for {
 
     my $requirement = 0;
     $requirement = shift @args if @args % 2;
+
+    my %options = @args;
+    $options{mirror} = $self->{mirror}
+      if defined $self->{mirror} && !exists $options{mirror};
+    @args = %options;
 
     return Module::CPANfile::Requirement->new(
         name    => $module,
@@ -140,6 +183,7 @@ sub add_prereq {
 
     $self->prereqs->add(
         feature => $self->{feature},
+        osname  => $self->{osname},
         phase   => $self->{phase},
         type    => $type,
         module  => $module,
